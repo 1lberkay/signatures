@@ -1,0 +1,46 @@
+name: Update MalwareBazaar Signatures
+
+on:
+  schedule:
+    - cron: '0 */6 * * *' # Her 6 saatte bir otomatik çalışır
+  workflow_dispatch:       # İstediğinde elle başlatmak için
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu indir
+        uses: actions/checkout@v4
+
+      - name: MalwareBazaar son SHA-256 hashlerini çek
+        env:
+          AUTH_KEY: ${{ secrets.MALWAREBAZAAR_AUTH_KEY }}
+        run: |
+          curl -s -X POST "https://mb-api.abuse.ch/api/v1/" \
+            -H "Auth-Key: ${AUTH_KEY}" \
+            -d "query=get_recent&selector=time" \
+          | jq -r '.data[]?.sha256_hash // empty' \
+          | grep -E '^[a-fA-F0-9]{64}$' \
+          | sort -u > signatures_new.txt
+
+          # Eski imzalarla birleştirip tekrarları sil (en fazla son 50.000 imza)
+          if [ -f signatures.txt ]; then
+            cat signatures.txt signatures_new.txt | sort -u | tail -n 50000 > signatures_tmp.txt
+            mv signatures_tmp.txt signatures.txt
+          else
+            mv signatures_new.txt signatures.txt
+          fi
+          rm -f signatures_new.txt
+
+      - name: Değişiklik varsa repoya kaydet
+        run: |
+          git config user.name "SentinelGuard Bot"
+          git config user.email "bot@sentinelguard.local"
+          git add signatures.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "Otomatik imza guncellemesi $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
